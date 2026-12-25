@@ -2,8 +2,6 @@ name: Pages
 
 # The documentation site, published for each release.
 on:
-  push:
-    tags: ['v*.*.*']
   workflow_dispatch:
 
 permissions:
