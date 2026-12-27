@@ -59,8 +59,8 @@ Packages for x86_64 and aarch64 are on the
 [Releases](https://github.com/rangertaha/rnews/releases) page:
 
 ```bash
-sudo dpkg -i newspaper_0.1.0-1_amd64.deb      # Debian, Ubuntu
-sudo rpm -i newspaper-0.1.0-1.x86_64.rpm      # Fedora, RHEL, openSUSE
+sudo dpkg -i newspaper_0.2.0-1_amd64.deb      # Debian, Ubuntu
+sudo rpm -i newspaper-0.2.0-1.x86_64.rpm      # Fedora, RHEL, openSUSE
 sudo systemctl enable --now newspaperd        # start the service
 ```
 
@@ -71,8 +71,8 @@ system and for users. The service is not started until you enable it.
 The tarball has an installer that needs no package manager:
 
 ```bash
-tar xf newspaper-0.1.0-x86_64-unknown-linux-musl.tar.gz
-cd newspaper-0.1.0-x86_64-unknown-linux-musl
+tar xf newspaper-0.2.0-x86_64-unknown-linux-musl.tar.gz
+cd newspaper-0.2.0-x86_64-unknown-linux-musl
 sudo ./install.sh --enable          # into /usr/local, as a system service
 ./install.sh --user --enable        # into ~/.local, as a user service
 ```

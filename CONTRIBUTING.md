@@ -41,8 +41,8 @@ when the change is user-facing.
 
 ## Versions and dependencies
 
-The version stays at 0.1.0 and dependencies stay at the versions in
-`Cargo.lock`: do not bump either in a pull request. Builds use `--locked`.
+The version changes only in a release, and dependencies stay at the versions
+in `Cargo.lock`: do not bump either in a pull request. Builds use `--locked`.
 Changes are listed under `[Unreleased]` in `CHANGELOG.md`.
 
 ## Code of conduct

@@ -6,365 +6,7 @@ All notable changes to this project are kept here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- README rewritten for what rnews is now: an under-construction notice,
-  the server, entities, agents (MCP), install with packages or the
-  tarball's installer, a command table, the file locations, the competition.
-
-### Fixed
-- Reads beside the writer: the reads every crawl makes (known links, an
-  article by URL, a site's feeds) go to four read-only connections, so
-  they no longer wait behind the writer's batches. While entities were
-  written on a copy: 89 ms a read at the median before, 14 ms after
-  (slowest 1,166 ms before, 51 ms after).
-- The service log no longer repeats sqlx's note on each wait for the
-  connection (20,561 in round 38) or html5ever's notes on odd markup.
-- Review of the entity fixes: a surname two people share is decided by
-  the article, never linked to a place or organisation of the same name;
-  a name joined to another type's entity no longer gives it the forms
-  derived for its own type; names are compared by their match keys, so
-  accented ones join too; one-word people are judged by their cleaned
-  name; a mononym no list knows ("Lula") is kept; a lone given name or
-  common word ("Taylor", "King") is not joined to the one full name it
-  ends; entities an agent checked are never joined or retyped; two
-  unsettled names are no longer joined at random; the link cache drops
-  the forms of entities it no longer names, and starts without forms so
-  an entity's first article stores them.
-- Entity writing, the database's busiest work: the link cache starts with
-  the entities seen in 2 or more articles, each the meaning of its name
-  in any scope, and a name used twice for one entity counts so too.
-  Replaying 300 articles of round 37 on a copy: 168 ms an article before,
-  67 ms after. Forgetting entities from the cache is one pass for a
-  whole repair; it was a pass over the cache for each entity, under its
-  lock, and a scan of the cache for each name it knew in any scope.
-- Duplicate entities: a name tagged with another type now joins a stored
-  entity found in 3 or more articles ("USA Today" the organisation, not a
-  new person from a byline). The pass that joins names stored under two
-  types runs every 3 minutes on its own node, no longer behind rule
-  learning that could wait on the connection for minutes, and joins
-  copies seen in fewer than 3 articles. On the round 35 data, duplicates
-  fall from 0.7% to 0.06%.
-- Split people: a one-word person ("Garcia", "Contributor") is stored only
-  when the lists give it as a person, or when it is a given name or
-  surname that at most one stored person has. A surname that several
-  people share still links to one of them when the article's context
-  decides. Stored one-word people join the one person with that surname,
-  or are typed MISC when the word is no name. On the round 35 data, split
-  people fall from 1,289 to 953.
-
-- Entity typing: the learned last-word prior no longer learns `MISC`. It
-  had learned 92 words ("hall", "park", "mary"), and those blocked people
-  such as "Lisa Park" from being typed as people, round after round. A
-  known first name with a known surname now makes a person whatever the
-  prior says. People stored as `MISC` by earlier builds are typed again
-  by the learn step, 2,000 at a time (2,233 on round 31's data).
-- Publish dates: a date later than the latest time anywhere (UTC+14) is
-  dropped; a slug's leading number after `/YYYY/MM/` is not a day
-  (`/2026/12/29-avocats-…` was dated the 29th). The Go
-  agent found 44 future-dated Rust articles in iteration 20.
-
-- Authors: web addresses and social sites ("www.crosswalk.com",
-  "www.facebook.com") are not kept as names; a page whose author
-  elements hold more than four names (a sidebar of the site's writers)
-  keeps its structured-data authors, or its first byline; "Contributor",
-  "Correspondent", "Columnist" and "Staff Writer" after a name are
-  dropped. Found in a sample of iteration 19's articles: 4 of 15 had a
-  wrong author.
-
-- Entity resolution applies its rules (same Wikidata ID, same name and
-  type, a lone surname's one person) before reading any candidate's
-  topics or co-occurrence, which only scoring uses (the Go port's
-  finding). Counted as `resolve_by_rules` and `resolve_scored`.
-- The network share no longer shrinks by compounding while memory is
-  held but above the floor: memory a burst left does not come back when
-  fewer downloads run, and iteration 19 ran 2 of 128 downloads for its
-  last 40 minutes. Short of the floor it is the part of the floor still
-  free; otherwise the configured count, or more with room.
-
-- The co-occurrence count starts from the candidate entity's latest 200
-  articles, through a new `idx_mentions_recent (entity, article)` index
-  (the Go port's), and reads each article's mentions; SQLite had started
-  from the other names' mentions and scanned all of them (found by the Go
-  port). 1.8 ms a candidate on a live copy, from 4-8 ms.
-
-- The server hands malloc's free memory back to the system when it holds
-  more than 128 MB of it, and reports `memory_malloc_used_bytes` and
-  `memory_malloc_free_bytes`. In iteration 19 it held 2.8 GB in two
-  malloc arenas, and its network share stayed at 6 of 128 downloads.
-
-- Parsing and enriching always get at least half the cores between them,
-  past one replica each. On a busy machine the CPU share fell to its
-  floor and the crawl graph ran one parser with 256 pages waiting.
-
-- The frontier holds at most 8 downloaded pages for each crawl that is
-  not taking them yet; its fetchers wait instead of downloading more. In
-  iteration 18 parsing fell behind and the server grew to 3.4 GB of its
-  4 GB cgroup in 15 minutes with pages nobody had read.
-
-- Resolving an entity counts its co-occurrence in one SQL query over its
-  latest 200 articles, instead of reading back every article link of
-  every candidate. In iteration 17 writing one article's entities took
-  500 ms and grew as the hour went on.
-- When the enrichment queue is full the server leaves the article
-  unenriched for `rnews db enrich` (counted as
-  `daemon_enrich_deferred_total`) instead of writing it inline, which
-  held up storing: 1,385 inline writes had left 256 articles waiting.
-
-- When the CPU share leaves fewer replicas than the nodes want, they go
-  to the node with the most work per replica, not to every node in
-  proportion: on a busy machine the store node had one replica and 170
-  articles waiting while parsing kept two.
-- Prometheus output puts labels after a metric's full name for counters
-  and timings too (`flow_wait_seconds_count{node="keep"}`, not
-  `flow_wait_node__keep___seconds_count`).
-
-- A crawl stores each article's row and moves on: the article's topics,
-  publisher and entities are written by one background writer (at most
-  4,096 waiting, inline past that). In the live run a save took 1.5 s at
-  the median and 12 s at p90, and the crawl queued no new downloads
-  meanwhile. Entity counts are summed by SQLite instead of reading every
-  link back.
-- The server keeps glibc to two malloc arenas (unless `MALLOC_ARENA_MAX`
-  is set): with about 180 threads it had grown to 3.5 GB.
-- The URL frontier scanned every queued download on each pick, parsing its URL and taking two locks per job, under the queue's lock. It now keeps one heap per site and a heap of sites by their best job, so a pick looks only at the best sites.
-- All network work went through one blocking HTTP client, which does every handshake, read and decryption on one thread of its own; hosts are now spread over four clients. Connections time out after 3 s of connecting instead of the whole request timeout, idle ones close after 20 s (at most 2 per host), and a DNS cache miss no longer runs on a client's network thread.
-- Checking whether a crawl's links were already stored scanned the whole articles table, full rows and stored HTML included, once per link (`canonical` had no index): 155 GB of reads in half an hour on 14k sites, and every save waited behind them. `canonical` is indexed, and a crawl's or feed's links are checked in one query that reads only the URL columns (`Store::known_urls`). SQLite runs with `synchronous=NORMAL` (safe with WAL) and a 64 MB page cache, so a save no longer fsyncs every statement.
-- `rnews server` crawled two sites per share unit when its config set no `workers`, not the daemon's default of eight: after probes, Rust crawled 8 sites at once against gnews's 59.
-- Entity extraction, from an audit of 1,500 crawled articles and cases shared with the Go port:
-  - names no longer pick up leading sentence words ("However Trump"), determiners and calls to action ("Get ST"), titles inside a phrase ("G20 Mr Trump"), possessives ("Donald Trump's G20"), a lone letter ("H Res"), trailing "LIVE", or a place after "of" ("Kevin Kiley of California");
-  - boilerplate ("Getty Images", "Independent Membership"), lone cue words ("Department"), headlines in capitals or title case, and Greek articles inside a phrase are no longer names;
-  - mastheads and editorial desks in several languages ("The Straits Times", "DER SPIEGEL", "Redação", "Redazione Adnkronos") are organizations, and a byline organization wins over the type the text gave the same name;
-  - places are typed by their words ("Red Sea", "Middle East", "Los Angeles");
-  - a surname alone ("Trump") links to the one person with it, even where the text gave it no type.
-- Fewer missed articles:
-  - pages that declare themselves articles (og:type, JSON-LD) count from 80 words, not 300;
-  - feed items left for a later read are no longer hidden by a 304 reply;
-  - /sitemap-google-news.xml and /sitemap_news.xml are tried when robots.txt names no sitemap.
-  - comment feeds (`/comments/feed/`) are no longer read as news feeds; those kept before are dropped.
-  - links to icons, images, styles, scripts, fonts, documents and archives are no longer fetched as articles.
-- Extraction cleanup (a `cleanup` pipeline step), from an audit of top sites with the Go port:
-  - authors that are the site, the publisher, the domain or a section of the URL ("Nekrolog", "24sata", "البيان") are dropped; "&amp;amp;" is unescaped and "A & B" split;
-  - a title cut short at a parenthesis takes og:title without the site's brand;
-  - a publication time without a zone takes the zone of the modification time when they are the same moment;
-  - section labels, a kicker repeating the title, datelines and bylines ("بقلم: …") at the head of the body, and "read also" links, paywall notes ("Les hele saken med abonnement"), trailing tags and promotions ("Suivez-nous…") at its end are removed.
-- Two-word phrases that the text also writes in lower case ("Roll Call", "House Clerk") are no longer people; "U.S. House" and the like are organizations; capitalized datelines ("LONDON") are written as names.
-
-### Changed
-
-- Files in the standard Linux places. Extracted article texts are data,
-  not cache: they moved from `~/.cache/newspaper/articles` to
-  `~/.local/share/newspaper/articles` (`/var/lib/newspaper/articles` for
-  the service), since the database keeps no full text. The service's
-  sources and schedule moved to `$XDG_STATE_HOME/newspaper`
-  (`~/.local/state/newspaper`), its traces to the logs folder
-  (`/var/log/newspaper` under systemd, `LogsDirectory=` in the unit).
-  Files where an earlier version kept them are moved on first use.
-- Release tarball: `install.sh` installs the binaries, man pages,
-  completions, configuration and the systemd service (system-wide or
-  `--user`, `--enable` to start it); `make install-service` installs the
-  user service from source. The tarball step called the old binary name.
-- Documentation: entities, architecture and the competition with the Go
-  port, with charts; the MCP page lists every tool and the agent prompts.
-
-- Entities: built-in word lists (`src/gazetteer.rs`, about 1.2 MB
-  compressed). 18,000 well-known people, 3,000 organizations and 5,200
-  recurring events and holidays (Wikidata) are typed at once and get
-  their Wikidata id. Cities of 15,000+ people and first-level regions
-  (GeoNames) and US counties (Census) are places, with country,
-  population and GeoNames id in the meta; a single-word city counts only
-  when big and no one's name or an everyday word. US-listed companies
-  (Nasdaq) and company suffixes in many countries (Inc, GmbH, S.A., plc)
-  mark organizations, with the ticker in the meta. Demonyms ("German",
-  "francés") are not entities. Headlines made of the 5,000 most common
-  English words, leading question words ("How", "Why") and trailing
-  function words ("Challenge In") are no longer names. A dateline's AP
-  state abbreviation ("Ga.") names the state. More Italian and Portuguese
-  titles.
-
-- Entities: country names in 27 languages (CLDR) name one place in
-  English ("Alemania", "Allemagne" are Germany), with ISO 3166 codes in
-  the entity's meta. The US Census first names (5,000+, with sex: the
-  entity's meta gets "sex" when four in five with that name are one sex)
-  and 15,000 most common surnames cue people; first names that are
-  everyday words ("Will", "Hope") do not. "Jane Smith of Acme Widgets" is
-  Jane Smith; a dateline ("MACON, Ga. —") is a place; generic bodies
-  ("City Council") are not entities; guillemets and brackets end names.
-  A name stored under two types joins the one its articles mostly gave
-  it, on the learn tick.
-
-- Entities: two or three capitalized words are taken for a person only
-  when the first is a given name. The names come from a starter list,
-  plus the first words of authors seen on two or more sites with two or
-  more surnames, learned while the server runs. A name with no cue takes
-  the type that names ending in the same word have mostly had (never
-  "person"); that type is learned from the stored entities. More titles
-  (sergeant, attorney, councilmember, sheriff; Spanish, French and German
-  titles) and leading words (months, "Hey"). Surnames are counted in
-  memory instead of with a `LIKE` scan of every entity.
-
-- Entity metrics on `/metrics`, named as the Go port names them:
-  `newspaper_entities_found_total{type}`,
-  `newspaper_entity_articles_total{has}` (entities, none, authors,
-  publisher), `newspaper_entity_merges_total`, and once a minute the
-  gauges `newspaper_entities{type}`, `newspaper_entities_linked`,
-  `newspaper_entities_cross_type`, `newspaper_entities_split_names` and
-  `newspaper_entity_mentions`.
-- Texts of a database other than the usual one are kept beside it
-  (`news.db` keeps `news-articles`), so two databases never delete each
-  other's texts. Search also matches summaries and keywords; the quality
-  report counts words from the stored count and reads texts for its
-  duplicate, boilerplate and grounding checks.
-
-### Fixed
-
-- A feed could be read by two workers at once (it was listed due again
-  while queued); a crawl or probe that panicked left its site never
-  crawled again; queued crawls and feeds ran on after the server stopped.
-- Entities created in a batch that rolled back stayed in the link cache.
-- Saving an article dropped its stored page; a re-saved reviewed article
-  counted 0 words.
-- An edge could fuse into the store node and run it outside its single
-  replica; a worker thread that failed to start was still counted; every
-  replica drew the same random numbers; two threads saving one text
-  shared a temp file; an article's text was removed before its row.
-
-- Network workers (crawls, feeds, probes) are sized by the load
-  governor's share, not by their service time; a site is probed once,
-  not once per idle fetcher.
-
-- Articles' texts are kept in the cache, not the database: one gzipped
-  JSON file per article (`articles/<2 hex>/<62 hex>.json.gz` under the
-  cache directory, named by the SHA-256 of its URL, with its URL, title,
-  text, authors, date, description, language, image and keywords), the
-  layout the Go port uses too. Rows keep the metadata and the text's
-  word count; the page's HTML is no longer stored (the download cache
-  has it). Search matches titles, descriptions and keywords.
-- More of each node on `/metrics`: its replica cap, queue capacity and
-  fill, smoothed arrival rate, recent and mean service time, mean wait,
-  utilization, batch size and items passed on per item; for each edge,
-  its mean weight, the outcomes of what it carried and the cost of where
-  it leads.
-
-- The server's loops and thread pools are nodes of a second graph on the
-  same kernel, in groups: `discover/schedule`, `discover/probe` and
-  `discover/feeds` are sources on timers; `collect/crawl`,
-  `collect/probe` and `collect/feed` are their workers, their replicas
-  capped by the load governor and scaled by the supervisor;
-  `learn/tick` → `learn/rules` (which saves the edges);
-  `enrich/due` → `enrich/profile`; `maintain/tick` → `maintain/expire`,
-  and `maintain/stories`. The kernel gained sources (`Graph::source`,
-  `Graph::wake`), caps on replicas (`Graph::limit`) and a supervisor
-  any graph can start (`Graph::supervisor`).
-
-- The crawl graph is groups of small nodes, one function each:
-  `collect/parse`; `extract/…`, one node per pipeline step with
-  `extract/listing` before the body and `extract/finish`;
-  `keep/validate`; `understand/enrich`; `keep/store`. Metrics are per
-  node and per group (`flow_group_replicas`, `flow_group_queued`,
-  `flow_group_service_ms`, `flow_group_compressed`).
-- The graph compresses as it learns, and expands for what it has not
-  seen. An edge that lets on nearly every item into a quick node fed by
-  it alone, with low loss after its warm-up, is fused: confident items
-  run that node inline, with no queue between them, and a group whose
-  edges are all fused runs as one node. Unfamiliar items still take the
-  queues, edges marked `novel` carry only them (a branch to learn from),
-  and an edge whose outcomes surprise it comes apart.
-- The graph grows by trial: edges from one node with the same `alt`
-  group are alternatives, and each item takes one, picked by Thompson
-  sampling on its outcomes per unit of the work it leads to.
-
-- Every edge between the server's crawl nodes has a weight and a bias.
-  An item's weight on an edge is `sigmoid(w·x + b)` over a few of its
-  features (the page address's depth, date, slug and id; then its title,
-  writers, date and length as nodes find them) and its weight on the edge
-  before. It orders the next node's queue, heaviest first, and once an
-  edge has learned from 500 outcomes it may hold back items below its
-  threshold (none by default; a share are explored anyway). When an item
-  leaves the graph its outcome (stored with entities 1, stored 0.7, a
-  duplicate 0.2, rejected 0) is sent back along the edges it crossed:
-  backpropagation through the chain, each edge's learning rate settable
-  and 0 to freeze it. Weights are kept in `edges.json` beside the
-  profiles and shown as `flow_edge_bias`, `flow_edge_loss`,
-  `flow_edge_learned` and `flow_edge_weight_norm`.
-
-- The server writes articles' topics, publisher and entities in batches
-  of up to 64, one transaction each (`daemon_enrich_batch`), where it
-  wrote one article at a time in three transactions, each queued behind
-  the crawl's own writes: 21 s an article on a busy server, against
-  0.16 s alone, so the queue filled and in one run 99% of articles were
-  left without entities. An article queued twice keeps its last
-  enrichment; articles of one batch naming one new entity share it.
-- Rules are learned and promoted only for elements a selector names (a
-  class, an id or an attribute): a bare `div` held the text of a quarter
-  of the sites' articles in one run.
-
-- Entity linking keeps a cache of the names it resolved
-  (`linkcache`): an author's byline per site, other names per top-level
-  IPTC subject of the article, and a name one entity holds nearly all
-  uses of in any scope. A name seen before is linked with no database
-  reads, and with no write to the entity when nothing about it is new.
-  Only decisions that do not depend on the article are cached (the same
-  name and type, the same Wikidata id, a first sighting), and one hit in
-  100 is resolved again and compared (`linkcache_recheck_agree`,
-  `linkcache_recheck_disagree`), so the cache measures its own errors.
-
-- A crawl's pages go through more graph nodes: `dom` (the page parsed
-  once), `meta` (the pipeline's steps before `body`), `gate` (section and
-  listing pages are dropped before the body work: `gate_rejected`,
-  `gate_passed`), `body` (the rest of the pipeline; the parsed tree is let
-  go after it, which held most of the memory of waiting articles) and
-  `check` (validation, duplicates), each with its own queue, replicas,
-  metrics and spans. `Article::begin_parse`, `run_steps` and
-  `finish_parse` run `parse` in parts; `Pipeline::split_at` names them.
-- The supervisor counts time a node spends handing items on to a full
-  queue as blocked (`flow_blocked`), not as work: a node held up by a
-  full `store` looked slow and took replicas from the real bottleneck.
-
-- The server runs 128 fetchers and 64 crawl workers by default (was 16
-  and 8). With 8 crawls at two requests per site, at most 16 pages were
-  downloading for 14,344 sites, and each crawl held its worker while its
-  site's politeness delays passed. The load governor still runs fewer
-  while memory is short.
-- A site that answers 401, 403 or 429 is up but refusing: kept as
-  `blocked`, apart from `last_error`, which now means it is down.
-
-- A crawl's graph is parse → enrich → store. Enriching (entities, topics,
-  watch rules) is CPU work with its own replicas; one store node writes
-  what is waiting in batches of up to 32 rows, one transaction each
-  (`Store::save_rows`), instead of one connection hold and commit per
-  article. In iteration 16 a lone row took 190 ms at the median, nearly
-  all of it waiting for the connection. `flow` gained batch nodes for
-  this (`Graph::batch_node`, `Batched`).
-
-- A crawl's articles stream through a graph of nodes ([`flow`]): each
-  page is parsed (extract, validate, drop duplicates) and stored as soon
-  as it arrives, not after the whole crawl has downloaded, and each node's
-  replicas follow what it measures. Feed reads take the same path. A
-  crawl no longer builds a thread pool of its own, and a node that panics
-  loses its item, not its worker.
-- The load governor keeps two shares: downloads, probes, crawls in flight and per-host limits follow memory headroom only (another program's CPU load does not slow a download), and parsing threads follow the CPU share.
-- One resolver for every fetch (`dns` module): answers and missing names are kept five minutes, lookups in flight follow the resolver's health like a TCP window (halved on a timeout, grown by 1/limit per answer, 4 to 256), and a failing resolver is asked again after two seconds. The private-host guard and reqwest share it, so a host is looked up once instead of twice, and a name that does not resolve is reported as a DNS error instead of a non-public host. Probes try plain http when the https handshake fails. Metrics `dns.*` and the gauge `dns.window`.
-- The body model retrains when its labelled set has grown by a quarter (at least 12 pages), not every 12 pages, and trains on one thread: on 14k sites it retrained every minute or two, re-reading every page, and its CPU shrank the crawl.
-- The load governor leaves itself half a core on a busy machine (was a quarter), as gnews does.
-- `rnews tui` is rebuilt on ctm: tabs of NEWS, ENTITIES, TOPICS, KEYWORDS, SOURCES and STATS, each a ctm table with row actions (read, archive, delete; edit and delete watches; pause, resume, crawl now, reject and approve sites) and a menu to hide, move and sort columns. NEWS loads more as it is scrolled, and Enter slides in a pane from the right with an article's text, topics and entities, or an entity's or topic's articles. Read and archived marks are kept on the reader's machine. Reviews are no longer sent from the TUI: use `rnews review` and `rnews feedback`.
-- Relicensed under the GNU GPL, version 3 or later (was MIT), to build the terminal interface on ctm (GPL-3.0-or-later). The code from newspaper4k keeps its MIT notice in NOTICE.
-- Minimum Rust is 1.95 (ctm's).
-- The load governor no longer halves or pauses under load: each reading moves the share part of the way to what the free memory and load allow, so work shrinks with a busy machine and grows into a quiet one, never below one of each. Inside a memory-limited cgroup (systemd MemoryMax), the cgroup's limit is the memory it counts. New gauge `load.average`.
-- The governor reads the run queue now (smoothed over about 10 s) instead of the one-minute load, and moves a fifth of the way each reading, so it follows pressure without overshooting and recovers as soon as it ends (as the Go port does). `load.average` reports that smoothed run queue.
-- The governor sizes the share by this process's own CPU and memory against what the others leave, instead of scaling it by the machine's total: load from other programs no longer drives it to its floor (it kept 0.01 for most of an hour in the live run); a busy machine leaves at least a quarter of a core. Default crawl workers: 8 (was 2).
-- Fixed a leak: a download client (with its own thread and sockets) was kept for every distinct per-site timeout; there is now one client per proxy and TLS setting, and the timeout is set per request. In the live run the service had 563 such threads and 2,100 open descriptors after 17 minutes.
-- HTTP errors carry their causes ("error sending request: …: dns error: …").
-- `load.max_scale` defaults to 16 (was 4): on a quiet machine the share, not a fixed cap, decides how far work grows. In a memory-limited cgroup the default memory floor is a tenth of the limit.
-- Requests per site follow the site and the machine: `max_per_site` times the site's health (halved on a refusal, server error or timeout, back by a tenth a clean answer, down to a quarter) and the load share, never more than `max_per_site`, at least one. Gauge `newspaper_concurrency_limit{kind="requests|sites|feeds|per_host"}`, the same as the Go port's; gauges take Prometheus labels.
-- With thousands of sites, memory stays bounded: a site's follow-up pass keeps its 60 best links, expired ones are dropped, and the sources file is written compactly.
-- Help and error messages of `rnews` and `newspaperd` fit 80 columns.
-- Notifications are off unless `[notifications] enabled = true`, as the configuration template already said.
-- The repository is now github.com/rangertaha/rnews, and the named user agent and robots.txt name are `rnews`.
-- The database schema is shared with the Go port: one-word table and column names (`crawls`, `watches`, `members`, `snapshots`, `mentions`; `published`, `canonical`, `image`...), article, story and entity topics in one `topics` table, and all vectors in one `vectors` table. Older databases are upgraded in place when opened (`PRAGMA user_version` 2).
-
-### Removed
-- Search providers: `rnews discover`, `rnews providers`, the MCP `discover` tool, `Client::add_leads` and `[[providers]]` (still read in older files, and ignored). Servers still take articles a client sends (`AddArticles`) and crawl their sites.
+## [0.2.0] - 2026-12-26
 
 ### Added
 
@@ -565,6 +207,72 @@ All notable changes to this project are kept here. The format follows
 
 ### Changed
 
+- README rewritten for what rnews is now: an under-construction notice,
+  the server, entities, agents (MCP), install with packages or the
+  tarball's installer, a command table, the file locations, the competition.
+- Files in the standard Linux places. Extracted article texts are data,
+  not cache: they moved from `~/.cache/newspaper/articles` to
+  `~/.local/share/newspaper/articles` (`/var/lib/newspaper/articles` for
+  the service), since the database keeps no full text. The service's
+  sources and schedule moved to `$XDG_STATE_HOME/newspaper`
+  (`~/.local/state/newspaper`), its traces to the logs folder
+  (`/var/log/newspaper` under systemd, `LogsDirectory=` in the unit).
+  Files where an earlier version kept them are moved on first use.
+- Release tarball: `install.sh` installs the binaries, man pages,
+  completions, configuration and the systemd service (system-wide or
+  `--user`, `--enable` to start it); `make install-service` installs the
+  user service from source. The tarball step called the old binary name.
+- Documentation: entities, architecture and the competition with the Go
+  port, with charts; the MCP page lists every tool and the agent prompts.
+
+- Entities: built-in word lists (`src/gazetteer.rs`, about 1.2 MB
+  compressed). 18,000 well-known people, 3,000 organizations and 5,200
+  recurring events and holidays (Wikidata) are typed at once and get
+  their Wikidata id. Cities of 15,000+ people and first-level regions
+  (GeoNames) and US counties (Census) are places, with country,
+  population and GeoNames id in the meta; a single-word city counts only
+  when big and no one's name or an everyday word. US-listed companies
+  (Nasdaq) and company suffixes in many countries (Inc, GmbH, S.A., plc)
+  mark organizations, with the ticker in the meta. Demonyms ("German",
+  "francés") are not entities. Headlines made of the 5,000 most common
+  English words, leading question words ("How", "Why") and trailing
+  function words ("Challenge In") are no longer names. A dateline's AP
+  state abbreviation ("Ga.") names the state. More Italian and Portuguese
+  titles.
+
+- Entities: country names in 27 languages (CLDR) name one place in
+  English ("Alemania", "Allemagne" are Germany), with ISO 3166 codes in
+  the entity's meta. The US Census first names (5,000+, with sex: the
+  entity's meta gets "sex" when four in five with that name are one sex)
+  and 15,000 most common surnames cue people; first names that are
+  everyday words ("Will", "Hope") do not. "Jane Smith of Acme Widgets" is
+  Jane Smith; a dateline ("MACON, Ga. —") is a place; generic bodies
+  ("City Council") are not entities; guillemets and brackets end names.
+  A name stored under two types joins the one its articles mostly gave
+  it, on the learn tick.
+
+- Entities: two or three capitalized words are taken for a person only
+  when the first is a given name. The names come from a starter list,
+  plus the first words of authors seen on two or more sites with two or
+  more surnames, learned while the server runs. A name with no cue takes
+  the type that names ending in the same word have mostly had (never
+  "person"); that type is learned from the stored entities. More titles
+  (sergeant, attorney, councilmember, sheriff; Spanish, French and German
+  titles) and leading words (months, "Hey"). Surnames are counted in
+  memory instead of with a `LIKE` scan of every entity.
+
+- Entity metrics on `/metrics`, named as the Go port names them:
+  `newspaper_entities_found_total{type}`,
+  `newspaper_entity_articles_total{has}` (entities, none, authors,
+  publisher), `newspaper_entity_merges_total`, and once a minute the
+  gauges `newspaper_entities{type}`, `newspaper_entities_linked`,
+  `newspaper_entities_cross_type`, `newspaper_entities_split_names` and
+  `newspaper_entity_mentions`.
+- Texts of a database other than the usual one are kept beside it
+  (`news.db` keeps `news-articles`), so two databases never delete each
+  other's texts. Search also matches summaries and keywords; the quality
+  report counts words from the stored count and reads texts for its
+  duplicate, boilerplate and grounding checks.
 - The command-line tool is now `rnews` (it was `newspaper`). The crate,
   the `newspaperd` service, and the configuration and data directories
   keep their names.
@@ -627,7 +335,292 @@ All notable changes to this project are kept here. The format follows
 - Notifications are sent only for articles matching the watch rules;
   errors go to the log and the metrics.
 
+### Removed
+
+- Search providers: `rnews discover`, `rnews providers`, the MCP `discover` tool, `Client::add_leads` and `[[providers]]` (still read in older files, and ignored). Servers still take articles a client sends (`AddArticles`) and crawl their sites.
+
 ### Fixed
+
+- Reads beside the writer: the reads every crawl makes (known links, an
+  article by URL, a site's feeds) go to four read-only connections, so
+  they no longer wait behind the writer's batches. While entities were
+  written on a copy: 89 ms a read at the median before, 14 ms after
+  (slowest 1,166 ms before, 51 ms after).
+- The service log no longer repeats sqlx's note on each wait for the
+  connection (20,561 in round 38) or html5ever's notes on odd markup.
+- Review of the entity fixes: a surname two people share is decided by
+  the article, never linked to a place or organisation of the same name;
+  a name joined to another type's entity no longer gives it the forms
+  derived for its own type; names are compared by their match keys, so
+  accented ones join too; one-word people are judged by their cleaned
+  name; a mononym no list knows ("Lula") is kept; a lone given name or
+  common word ("Taylor", "King") is not joined to the one full name it
+  ends; entities an agent checked are never joined or retyped; two
+  unsettled names are no longer joined at random; the link cache drops
+  the forms of entities it no longer names, and starts without forms so
+  an entity's first article stores them.
+- Entity writing, the database's busiest work: the link cache starts with
+  the entities seen in 2 or more articles, each the meaning of its name
+  in any scope, and a name used twice for one entity counts so too.
+  Replaying 300 articles of round 37 on a copy: 168 ms an article before,
+  67 ms after. Forgetting entities from the cache is one pass for a
+  whole repair; it was a pass over the cache for each entity, under its
+  lock, and a scan of the cache for each name it knew in any scope.
+- Duplicate entities: a name tagged with another type now joins a stored
+  entity found in 3 or more articles ("USA Today" the organisation, not a
+  new person from a byline). The pass that joins names stored under two
+  types runs every 3 minutes on its own node, no longer behind rule
+  learning that could wait on the connection for minutes, and joins
+  copies seen in fewer than 3 articles. On the round 35 data, duplicates
+  fall from 0.7% to 0.06%.
+- Split people: a one-word person ("Garcia", "Contributor") is stored only
+  when the lists give it as a person, or when it is a given name or
+  surname that at most one stored person has. A surname that several
+  people share still links to one of them when the article's context
+  decides. Stored one-word people join the one person with that surname,
+  or are typed MISC when the word is no name. On the round 35 data, split
+  people fall from 1,289 to 953.
+
+- Entity typing: the learned last-word prior no longer learns `MISC`. It
+  had learned 92 words ("hall", "park", "mary"), and those blocked people
+  such as "Lisa Park" from being typed as people, round after round. A
+  known first name with a known surname now makes a person whatever the
+  prior says. People stored as `MISC` by earlier builds are typed again
+  by the learn step, 2,000 at a time (2,233 on round 31's data).
+- Publish dates: a date later than the latest time anywhere (UTC+14) is
+  dropped; a slug's leading number after `/YYYY/MM/` is not a day
+  (`/2026/12/29-avocats-…` was dated the 29th). The Go
+  agent found 44 future-dated Rust articles in iteration 20.
+
+- Authors: web addresses and social sites ("www.crosswalk.com",
+  "www.facebook.com") are not kept as names; a page whose author
+  elements hold more than four names (a sidebar of the site's writers)
+  keeps its structured-data authors, or its first byline; "Contributor",
+  "Correspondent", "Columnist" and "Staff Writer" after a name are
+  dropped. Found in a sample of iteration 19's articles: 4 of 15 had a
+  wrong author.
+
+- Entity resolution applies its rules (same Wikidata ID, same name and
+  type, a lone surname's one person) before reading any candidate's
+  topics or co-occurrence, which only scoring uses (the Go port's
+  finding). Counted as `resolve_by_rules` and `resolve_scored`.
+- The network share no longer shrinks by compounding while memory is
+  held but above the floor: memory a burst left does not come back when
+  fewer downloads run, and iteration 19 ran 2 of 128 downloads for its
+  last 40 minutes. Short of the floor it is the part of the floor still
+  free; otherwise the configured count, or more with room.
+
+- The co-occurrence count starts from the candidate entity's latest 200
+  articles, through a new `idx_mentions_recent (entity, article)` index
+  (the Go port's), and reads each article's mentions; SQLite had started
+  from the other names' mentions and scanned all of them (found by the Go
+  port). 1.8 ms a candidate on a live copy, from 4-8 ms.
+
+- The server hands malloc's free memory back to the system when it holds
+  more than 128 MB of it, and reports `memory_malloc_used_bytes` and
+  `memory_malloc_free_bytes`. In iteration 19 it held 2.8 GB in two
+  malloc arenas, and its network share stayed at 6 of 128 downloads.
+
+- Parsing and enriching always get at least half the cores between them,
+  past one replica each. On a busy machine the CPU share fell to its
+  floor and the crawl graph ran one parser with 256 pages waiting.
+
+- The frontier holds at most 8 downloaded pages for each crawl that is
+  not taking them yet; its fetchers wait instead of downloading more. In
+  iteration 18 parsing fell behind and the server grew to 3.4 GB of its
+  4 GB cgroup in 15 minutes with pages nobody had read.
+
+- Resolving an entity counts its co-occurrence in one SQL query over its
+  latest 200 articles, instead of reading back every article link of
+  every candidate. In iteration 17 writing one article's entities took
+  500 ms and grew as the hour went on.
+- When the enrichment queue is full the server leaves the article
+  unenriched for `rnews db enrich` (counted as
+  `daemon_enrich_deferred_total`) instead of writing it inline, which
+  held up storing: 1,385 inline writes had left 256 articles waiting.
+
+- When the CPU share leaves fewer replicas than the nodes want, they go
+  to the node with the most work per replica, not to every node in
+  proportion: on a busy machine the store node had one replica and 170
+  articles waiting while parsing kept two.
+- Prometheus output puts labels after a metric's full name for counters
+  and timings too (`flow_wait_seconds_count{node="keep"}`, not
+  `flow_wait_node__keep___seconds_count`).
+
+- A crawl stores each article's row and moves on: the article's topics,
+  publisher and entities are written by one background writer (at most
+  4,096 waiting, inline past that). In the live run a save took 1.5 s at
+  the median and 12 s at p90, and the crawl queued no new downloads
+  meanwhile. Entity counts are summed by SQLite instead of reading every
+  link back.
+- The server keeps glibc to two malloc arenas (unless `MALLOC_ARENA_MAX`
+  is set): with about 180 threads it had grown to 3.5 GB.
+- The URL frontier scanned every queued download on each pick, parsing its URL and taking two locks per job, under the queue's lock. It now keeps one heap per site and a heap of sites by their best job, so a pick looks only at the best sites.
+- All network work went through one blocking HTTP client, which does every handshake, read and decryption on one thread of its own; hosts are now spread over four clients. Connections time out after 3 s of connecting instead of the whole request timeout, idle ones close after 20 s (at most 2 per host), and a DNS cache miss no longer runs on a client's network thread.
+- Checking whether a crawl's links were already stored scanned the whole articles table, full rows and stored HTML included, once per link (`canonical` had no index): 155 GB of reads in half an hour on 14k sites, and every save waited behind them. `canonical` is indexed, and a crawl's or feed's links are checked in one query that reads only the URL columns (`Store::known_urls`). SQLite runs with `synchronous=NORMAL` (safe with WAL) and a 64 MB page cache, so a save no longer fsyncs every statement.
+- `rnews server` crawled two sites per share unit when its config set no `workers`, not the daemon's default of eight: after probes, Rust crawled 8 sites at once against gnews's 59.
+- Entity extraction, from an audit of 1,500 crawled articles and cases shared with the Go port:
+  - names no longer pick up leading sentence words ("However Trump"), determiners and calls to action ("Get ST"), titles inside a phrase ("G20 Mr Trump"), possessives ("Donald Trump's G20"), a lone letter ("H Res"), trailing "LIVE", or a place after "of" ("Kevin Kiley of California");
+  - boilerplate ("Getty Images", "Independent Membership"), lone cue words ("Department"), headlines in capitals or title case, and Greek articles inside a phrase are no longer names;
+  - mastheads and editorial desks in several languages ("The Straits Times", "DER SPIEGEL", "Redação", "Redazione Adnkronos") are organizations, and a byline organization wins over the type the text gave the same name;
+  - places are typed by their words ("Red Sea", "Middle East", "Los Angeles");
+  - a surname alone ("Trump") links to the one person with it, even where the text gave it no type.
+- Fewer missed articles:
+  - pages that declare themselves articles (og:type, JSON-LD) count from 80 words, not 300;
+  - feed items left for a later read are no longer hidden by a 304 reply;
+  - /sitemap-google-news.xml and /sitemap_news.xml are tried when robots.txt names no sitemap.
+  - comment feeds (`/comments/feed/`) are no longer read as news feeds; those kept before are dropped.
+  - links to icons, images, styles, scripts, fonts, documents and archives are no longer fetched as articles.
+- Extraction cleanup (a `cleanup` pipeline step), from an audit of top sites with the Go port:
+  - authors that are the site, the publisher, the domain or a section of the URL ("Nekrolog", "24sata", "البيان") are dropped; "&amp;amp;" is unescaped and "A & B" split;
+  - a title cut short at a parenthesis takes og:title without the site's brand;
+  - a publication time without a zone takes the zone of the modification time when they are the same moment;
+  - section labels, a kicker repeating the title, datelines and bylines ("بقلم: …") at the head of the body, and "read also" links, paywall notes ("Les hele saken med abonnement"), trailing tags and promotions ("Suivez-nous…") at its end are removed.
+- Two-word phrases that the text also writes in lower case ("Roll Call", "House Clerk") are no longer people; "U.S. House" and the like are organizations; capitalized datelines ("LONDON") are written as names.
+- A feed could be read by two workers at once (it was listed due again
+  while queued); a crawl or probe that panicked left its site never
+  crawled again; queued crawls and feeds ran on after the server stopped.
+- Entities created in a batch that rolled back stayed in the link cache.
+- Saving an article dropped its stored page; a re-saved reviewed article
+  counted 0 words.
+- An edge could fuse into the store node and run it outside its single
+  replica; a worker thread that failed to start was still counted; every
+  replica drew the same random numbers; two threads saving one text
+  shared a temp file; an article's text was removed before its row.
+
+- Network workers (crawls, feeds, probes) are sized by the load
+  governor's share, not by their service time; a site is probed once,
+  not once per idle fetcher.
+
+- Articles' texts are kept in the cache, not the database: one gzipped
+  JSON file per article (`articles/<2 hex>/<62 hex>.json.gz` under the
+  cache directory, named by the SHA-256 of its URL, with its URL, title,
+  text, authors, date, description, language, image and keywords), the
+  layout the Go port uses too. Rows keep the metadata and the text's
+  word count; the page's HTML is no longer stored (the download cache
+  has it). Search matches titles, descriptions and keywords.
+- More of each node on `/metrics`: its replica cap, queue capacity and
+  fill, smoothed arrival rate, recent and mean service time, mean wait,
+  utilization, batch size and items passed on per item; for each edge,
+  its mean weight, the outcomes of what it carried and the cost of where
+  it leads.
+
+- The server's loops and thread pools are nodes of a second graph on the
+  same kernel, in groups: `discover/schedule`, `discover/probe` and
+  `discover/feeds` are sources on timers; `collect/crawl`,
+  `collect/probe` and `collect/feed` are their workers, their replicas
+  capped by the load governor and scaled by the supervisor;
+  `learn/tick` → `learn/rules` (which saves the edges);
+  `enrich/due` → `enrich/profile`; `maintain/tick` → `maintain/expire`,
+  and `maintain/stories`. The kernel gained sources (`Graph::source`,
+  `Graph::wake`), caps on replicas (`Graph::limit`) and a supervisor
+  any graph can start (`Graph::supervisor`).
+
+- The crawl graph is groups of small nodes, one function each:
+  `collect/parse`; `extract/…`, one node per pipeline step with
+  `extract/listing` before the body and `extract/finish`;
+  `keep/validate`; `understand/enrich`; `keep/store`. Metrics are per
+  node and per group (`flow_group_replicas`, `flow_group_queued`,
+  `flow_group_service_ms`, `flow_group_compressed`).
+- The graph compresses as it learns, and expands for what it has not
+  seen. An edge that lets on nearly every item into a quick node fed by
+  it alone, with low loss after its warm-up, is fused: confident items
+  run that node inline, with no queue between them, and a group whose
+  edges are all fused runs as one node. Unfamiliar items still take the
+  queues, edges marked `novel` carry only them (a branch to learn from),
+  and an edge whose outcomes surprise it comes apart.
+- The graph grows by trial: edges from one node with the same `alt`
+  group are alternatives, and each item takes one, picked by Thompson
+  sampling on its outcomes per unit of the work it leads to.
+
+- Every edge between the server's crawl nodes has a weight and a bias.
+  An item's weight on an edge is `sigmoid(w·x + b)` over a few of its
+  features (the page address's depth, date, slug and id; then its title,
+  writers, date and length as nodes find them) and its weight on the edge
+  before. It orders the next node's queue, heaviest first, and once an
+  edge has learned from 500 outcomes it may hold back items below its
+  threshold (none by default; a share are explored anyway). When an item
+  leaves the graph its outcome (stored with entities 1, stored 0.7, a
+  duplicate 0.2, rejected 0) is sent back along the edges it crossed:
+  backpropagation through the chain, each edge's learning rate settable
+  and 0 to freeze it. Weights are kept in `edges.json` beside the
+  profiles and shown as `flow_edge_bias`, `flow_edge_loss`,
+  `flow_edge_learned` and `flow_edge_weight_norm`.
+
+- The server writes articles' topics, publisher and entities in batches
+  of up to 64, one transaction each (`daemon_enrich_batch`), where it
+  wrote one article at a time in three transactions, each queued behind
+  the crawl's own writes: 21 s an article on a busy server, against
+  0.16 s alone, so the queue filled and in one run 99% of articles were
+  left without entities. An article queued twice keeps its last
+  enrichment; articles of one batch naming one new entity share it.
+- Rules are learned and promoted only for elements a selector names (a
+  class, an id or an attribute): a bare `div` held the text of a quarter
+  of the sites' articles in one run.
+
+- Entity linking keeps a cache of the names it resolved
+  (`linkcache`): an author's byline per site, other names per top-level
+  IPTC subject of the article, and a name one entity holds nearly all
+  uses of in any scope. A name seen before is linked with no database
+  reads, and with no write to the entity when nothing about it is new.
+  Only decisions that do not depend on the article are cached (the same
+  name and type, the same Wikidata id, a first sighting), and one hit in
+  100 is resolved again and compared (`linkcache_recheck_agree`,
+  `linkcache_recheck_disagree`), so the cache measures its own errors.
+
+- A crawl's pages go through more graph nodes: `dom` (the page parsed
+  once), `meta` (the pipeline's steps before `body`), `gate` (section and
+  listing pages are dropped before the body work: `gate_rejected`,
+  `gate_passed`), `body` (the rest of the pipeline; the parsed tree is let
+  go after it, which held most of the memory of waiting articles) and
+  `check` (validation, duplicates), each with its own queue, replicas,
+  metrics and spans. `Article::begin_parse`, `run_steps` and
+  `finish_parse` run `parse` in parts; `Pipeline::split_at` names them.
+- The supervisor counts time a node spends handing items on to a full
+  queue as blocked (`flow_blocked`), not as work: a node held up by a
+  full `store` looked slow and took replicas from the real bottleneck.
+
+- The server runs 128 fetchers and 64 crawl workers by default (was 16
+  and 8). With 8 crawls at two requests per site, at most 16 pages were
+  downloading for 14,344 sites, and each crawl held its worker while its
+  site's politeness delays passed. The load governor still runs fewer
+  while memory is short.
+- A site that answers 401, 403 or 429 is up but refusing: kept as
+  `blocked`, apart from `last_error`, which now means it is down.
+
+- A crawl's graph is parse → enrich → store. Enriching (entities, topics,
+  watch rules) is CPU work with its own replicas; one store node writes
+  what is waiting in batches of up to 32 rows, one transaction each
+  (`Store::save_rows`), instead of one connection hold and commit per
+  article. In iteration 16 a lone row took 190 ms at the median, nearly
+  all of it waiting for the connection. `flow` gained batch nodes for
+  this (`Graph::batch_node`, `Batched`).
+
+- A crawl's articles stream through a graph of nodes ([`flow`]): each
+  page is parsed (extract, validate, drop duplicates) and stored as soon
+  as it arrives, not after the whole crawl has downloaded, and each node's
+  replicas follow what it measures. Feed reads take the same path. A
+  crawl no longer builds a thread pool of its own, and a node that panics
+  loses its item, not its worker.
+- The load governor keeps two shares: downloads, probes, crawls in flight and per-host limits follow memory headroom only (another program's CPU load does not slow a download), and parsing threads follow the CPU share.
+- One resolver for every fetch (`dns` module): answers and missing names are kept five minutes, lookups in flight follow the resolver's health like a TCP window (halved on a timeout, grown by 1/limit per answer, 4 to 256), and a failing resolver is asked again after two seconds. The private-host guard and reqwest share it, so a host is looked up once instead of twice, and a name that does not resolve is reported as a DNS error instead of a non-public host. Probes try plain http when the https handshake fails. Metrics `dns.*` and the gauge `dns.window`.
+- The body model retrains when its labelled set has grown by a quarter (at least 12 pages), not every 12 pages, and trains on one thread: on 14k sites it retrained every minute or two, re-reading every page, and its CPU shrank the crawl.
+- The load governor leaves itself half a core on a busy machine (was a quarter), as gnews does.
+- `rnews tui` is rebuilt on ctm: tabs of NEWS, ENTITIES, TOPICS, KEYWORDS, SOURCES and STATS, each a ctm table with row actions (read, archive, delete; edit and delete watches; pause, resume, crawl now, reject and approve sites) and a menu to hide, move and sort columns. NEWS loads more as it is scrolled, and Enter slides in a pane from the right with an article's text, topics and entities, or an entity's or topic's articles. Read and archived marks are kept on the reader's machine. Reviews are no longer sent from the TUI: use `rnews review` and `rnews feedback`.
+- Relicensed under the GNU GPL, version 3 or later (was MIT), to build the terminal interface on ctm (GPL-3.0-or-later). The code from newspaper4k keeps its MIT notice in NOTICE.
+- Minimum Rust is 1.95 (ctm's).
+- The load governor no longer halves or pauses under load: each reading moves the share part of the way to what the free memory and load allow, so work shrinks with a busy machine and grows into a quiet one, never below one of each. Inside a memory-limited cgroup (systemd MemoryMax), the cgroup's limit is the memory it counts. New gauge `load.average`.
+- The governor reads the run queue now (smoothed over about 10 s) instead of the one-minute load, and moves a fifth of the way each reading, so it follows pressure without overshooting and recovers as soon as it ends (as the Go port does). `load.average` reports that smoothed run queue.
+- The governor sizes the share by this process's own CPU and memory against what the others leave, instead of scaling it by the machine's total: load from other programs no longer drives it to its floor (it kept 0.01 for most of an hour in the live run); a busy machine leaves at least a quarter of a core. Default crawl workers: 8 (was 2).
+- Fixed a leak: a download client (with its own thread and sockets) was kept for every distinct per-site timeout; there is now one client per proxy and TLS setting, and the timeout is set per request. In the live run the service had 563 such threads and 2,100 open descriptors after 17 minutes.
+- HTTP errors carry their causes ("error sending request: …: dns error: …").
+- `load.max_scale` defaults to 16 (was 4): on a quiet machine the share, not a fixed cap, decides how far work grows. In a memory-limited cgroup the default memory floor is a tenth of the limit.
+- Requests per site follow the site and the machine: `max_per_site` times the site's health (halved on a refusal, server error or timeout, back by a tenth a clean answer, down to a quarter) and the load share, never more than `max_per_site`, at least one. Gauge `newspaper_concurrency_limit{kind="requests|sites|feeds|per_host"}`, the same as the Go port's; gauges take Prometheus labels.
+- With thousands of sites, memory stays bounded: a site's follow-up pass keeps its 60 best links, expired ones are dropped, and the sources file is written compactly.
+- Help and error messages of `rnews` and `newspaperd` fit 80 columns.
+- Notifications are off unless `[notifications] enabled = true`, as the configuration template already said.
+- The repository is now github.com/rangertaha/rnews, and the named user agent and robots.txt name are `rnews`.
+- The database schema is shared with the Go port: one-word table and column names (`crawls`, `watches`, `members`, `snapshots`, `mentions`; `published`, `canonical`, `image`...), article, story and entity topics in one `topics` table, and all vectors in one `vectors` table. Older databases are upgraded in place when opened (`PRAGMA user_version` 2).
 - Links into another language's edition of a site (a French site's `/en/` pages) go after the site's own language.
 - When watching, a site whose leftover links have titles naming a watched term is crawled again soon, even when its last pass found no match.
 - One bot check on one URL (a guarded sitemap, say) no longer stops a whole site for ten minutes; a second one does.
